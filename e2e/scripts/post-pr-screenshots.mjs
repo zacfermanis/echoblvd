@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
- * Posts Playwright gallery screenshots on the pull request by attaching the
- * PNG files to a sticky comment (`gh pr comment --attach`).
+ * Posts Playwright gallery screenshots on the pull request.
+ *
+ * `gh pr comment --attach` needs repository write that GITHUB_TOKEN does not
+ * have, so attach is best-effort. The reliable path stores PNGs on a git
+ * branch (`e2e-screenshots/pr-N`) and embeds raw.githubusercontent.com URLs
+ * in a sticky PR comment.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -160,16 +164,6 @@ async function findExistingComment({ owner, repo, token, prNumber }) {
   return comments.find((comment) => typeof comment.body === 'string' && comment.body.includes(MARKER));
 }
 
-async function deleteExistingComment(options) {
-  const existing = await findExistingComment(options);
-  if (!existing) return;
-  await githubJson(
-    `/repos/${options.owner}/${options.repo}/issues/comments/${existing.id}`,
-    options.token,
-    'DELETE'
-  );
-}
-
 async function postWithAttach({ prNumber, body, filenames }) {
   const bodyFile = path.join(tmpdir(), 'playwright-pr-comment.md');
   await writeFile(bodyFile, body);
@@ -204,7 +198,9 @@ async function uploadScreenshotsToGit({ owner, repo, token, prNumber, runId, fil
     tree: treeResponse.sha,
   });
 
-  const refName = `e2e-screenshots/pr-${prNumber}`;
+  // A real branch keeps the commit reachable so raw.githubusercontent.com
+  // can serve the PNGs. This prefix is not a Playwright trigger (only main).
+  const refName = `heads/e2e-screenshots/pr-${prNumber}`;
   try {
     await githubJson(`/repos/${owner}/${repo}/git/refs`, token, 'POST', {
       ref: `refs/${refName}`,
@@ -221,7 +217,7 @@ async function uploadScreenshotsToGit({ owner, repo, token, prNumber, runId, fil
   return new Map(
     filenames.map((filename) => [
       filename,
-      `https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${encodeURIComponent(filename)}`,
+      `https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${encodeURI(filename)}?run=${runId}`,
     ])
   );
 }
@@ -260,24 +256,38 @@ async function main() {
 
   const filenames = await listPngs(SCREENSHOT_DIR);
   const stats = await readStats();
-  const canAttach = filenames.length > 0 && ghSupportsAttach();
+  const existing = await findExistingComment({ owner, repo, token, prNumber });
 
-  if (canAttach) {
-    const body = buildComment({
-      stats,
-      filenames,
-      runUrl,
-      urlByFilename: new Map(),
-    });
-    await deleteExistingComment({ owner, repo, token, prNumber });
-    await postWithAttach({ prNumber, body, filenames });
-    console.log(`Attached ${filenames.length} Playwright screenshots on PR #${prNumber}.`);
-    return;
+  // GITHUB_TOKEN cannot use `gh pr comment --attach` ("write access to the
+  // repository"). Try it first; if it works, drop the previous sticky comment
+  // by id so we do not delete the one we just posted.
+  if (filenames.length > 0 && ghSupportsAttach()) {
+    try {
+      const body = buildComment({
+        stats,
+        filenames,
+        runUrl,
+        urlByFilename: new Map(),
+      });
+      await postWithAttach({ prNumber, body, filenames });
+      if (existing) {
+        await githubJson(
+          `/repos/${owner}/${repo}/issues/comments/${existing.id}`,
+          token,
+          'DELETE'
+        );
+      }
+      console.log(`Attached ${filenames.length} Playwright screenshots on PR #${prNumber}.`);
+      return;
+    } catch (error) {
+      console.warn(
+        `gh --attach failed (${error.message}); embedding screenshots via git storage instead.`
+      );
+    }
   }
 
   let urlByFilename = new Map();
   if (filenames.length > 0) {
-    console.warn('gh --attach is unavailable; falling back to git storage URLs.');
     urlByFilename = await uploadScreenshotsToGit({
       owner,
       repo,
