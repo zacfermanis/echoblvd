@@ -16,6 +16,17 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Playwright E2E
+
+End-to-end tests live in `e2e/` and cover public pages, navigation, forms, and the disabled `/music` route. After each test, Playwright attaches a screenshot. A dedicated gallery test also writes PNGs that CI posts on pull requests.
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+On pull requests, `.github/workflows/playwright.yml` builds the app, runs the suite, uploads the HTML report, and attaches the gallery screenshots to a sticky PR comment.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
