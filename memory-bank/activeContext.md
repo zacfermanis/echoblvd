@@ -1,6 +1,11 @@
 # Active Context: Echo Blvd Band Website
 
 ## Current Work Focus
+**Playwright e2e suite + PR screenshot comments - COMPLETED**
+- Add `@playwright/test` with Chromium desktop and iPhone projects
+- Cover public pages, nav (no Music), forms, and `/music` 404
+- GitHub Action uploads the report and comments gallery screenshots on PRs
+
 **Temporarily hide public /music page - COMPLETED**
 - Music removed from site navigation (desktop and mobile)
 - `/music` blocked with `notFound()` via `isMusicPageEnabled = false`; page implementation kept for later re-enable

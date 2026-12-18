@@ -8,6 +8,7 @@
 - **Music Page**: Complete with YouTube video embed, track cards, and social media section
 - **Supabase Keep-Alive**: Daily cron hits `/api/keep-alive` to keep hobby project active
 - **Trailblazer Scrape API**: `POST /api/trailblazer/scrape` returns HTML + structured badge entries via Playwright hybrid launch (WS / sparticuz / local)
+- **Playwright E2E**: Public-page suite in `e2e/` with afterEach screenshot attachments and PR comment gallery via `.github/workflows/playwright.yml`
 
 ## What's Left to Build
 
