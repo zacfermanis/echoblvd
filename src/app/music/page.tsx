@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import { AmbientPhotoBackground } from '@/app/components/layout/ambient-photo-background';
 import { pageBackgrounds } from '@/app/lib/page-backgrounds';
 
@@ -7,7 +8,14 @@ export const metadata: Metadata = {
   description: 'Listen to Echo Blvd\'s latest music and albums',
 };
 
+// Temporarily hide the public music page; keep the implementation for later re-enable.
+const isMusicPageEnabled = false;
+
 export default function MusicPage() {
+  if (!isMusicPageEnabled) {
+    notFound();
+  }
+
   return (
     <div className="relative min-h-screen text-white">
       <AmbientPhotoBackground src={pageBackgrounds.music} overlay="medium" />

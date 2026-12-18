@@ -85,7 +85,7 @@
 - ❌ Additional interactive features
 
 ## Known Issues
-- None identified (video issues resolved, contact form 500 error fixed)
+- Public `/music` page is temporarily disabled (`notFound()` + hidden from nav). Implementation remains in `src/app/music/page.tsx` behind `isMusicPageEnabled`.
 
 ## Evolution of Project Decisions
 

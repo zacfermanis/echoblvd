@@ -1,6 +1,10 @@
 # Active Context: Echo Blvd Band Website
 
 ## Current Work Focus
+**Temporarily hide public /music page - COMPLETED**
+- Music removed from site navigation (desktop and mobile)
+- `/music` blocked with `notFound()` via `isMusicPageEnabled = false`; page implementation kept for later re-enable
+
 **Trailblazer scrape API for external consumer site - COMPLETED**
 - ✅ Secret-protected `POST /api/trailblazer/scrape`
 - ✅ Full Playwright scrape pipeline (hydrate, Show More, network/DOM/MHTML badges)
@@ -13,6 +17,7 @@
 - ✅ Contact page with form
 
 ## Recent Changes
+- ✅ **TEMPORARILY DISABLED: Public `/music` page** — Music link removed from nav; route calls `notFound()` via `isMusicPageEnabled = false`; page implementation kept
 - ✅ **ADDED: Trailblazer scrape API** at `/api/trailblazer/scrape` with Bearer auth, CORS allowlist, and full structured-badge scrape pipeline under `src/lib/trailblazer/`
 - ✅ **ADDED: Dependencies** `playwright-core` + `@sparticuz/chromium`; `serverExternalPackages` in Next config
 - ✅ Created Memory Bank structure with core documentation files
