@@ -25,7 +25,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-On pull requests, `.github/workflows/playwright.yml` builds the app, runs the suite, uploads the HTML report, and comments screenshots on the PR.
+On pull requests, `.github/workflows/playwright.yml` builds the app, runs the suite, uploads the HTML report, and attaches the gallery screenshots to a sticky PR comment.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 

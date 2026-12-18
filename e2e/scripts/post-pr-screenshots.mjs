@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Uploads Playwright gallery screenshots to a git ref and upserts a PR comment
- * that embeds them. Used by .github/workflows/playwright.yml.
+ * Posts Playwright gallery screenshots on the pull request by attaching the
+ * PNG files to a sticky comment (`gh pr comment --attach`).
  */
 
+import { spawnSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const MARKER = '<!-- playwright-screenshots -->';
@@ -51,7 +53,12 @@ async function listPngs(directory) {
     return entries
       .filter((entry) => entry.isFile() && entry.name.endsWith('.png'))
       .map((entry) => entry.name)
-      .sort();
+      .sort((left, right) => {
+        const leftFailed = left.startsWith('failed-') ? 1 : 0;
+        const rightFailed = right.startsWith('failed-') ? 1 : 0;
+        if (leftFailed !== rightFailed) return leftFailed - rightFailed;
+        return left.localeCompare(right);
+      });
   } catch {
     return [];
   }
@@ -86,12 +93,12 @@ function groupScreenshots(filenames) {
   return groups;
 }
 
-function buildComment({ stats, images, runUrl }) {
-  const lines = [
-    MARKER,
-    '## Playwright screenshots',
-    '',
-  ];
+function imageSrc(entry, urlByFilename) {
+  return urlByFilename.get(entry.filename) ?? entry.filename;
+}
+
+function buildComment({ stats, filenames, runUrl, urlByFilename }) {
+  const lines = [MARKER, '## Playwright screenshots', ''];
 
   if (stats) {
     const failed = stats.unexpected;
@@ -104,25 +111,76 @@ function buildComment({ stats, images, runUrl }) {
 
   lines.push(`Full HTML report: [workflow run artifacts](${runUrl}).`, '');
 
-  if (images.length === 0) {
+  if (filenames.length === 0) {
     lines.push('_No screenshots were captured for this run._');
     return lines.join('\n');
   }
 
-  const groups = groupScreenshots(images.map((image) => image.filename));
+  const groups = groupScreenshots(filenames);
   for (const [pageName, entries] of groups) {
     lines.push(`### ${pageName}`, '');
     for (const entry of entries) {
-      const image = images.find((item) => item.filename === entry.filename);
-      if (!image) continue;
-      lines.push(`**${entry.project}**`, '', `![${pageName} ${entry.project}](${image.url})`, '');
+      lines.push(
+        `**${entry.project}**`,
+        '',
+        `![${pageName} ${entry.project}](${imageSrc(entry, urlByFilename)})`,
+        ''
+      );
     }
   }
 
   return lines.join('\n');
 }
 
-async function uploadScreenshots({ owner, repo, token, prNumber, runId, filenames }) {
+function ghSupportsAttach() {
+  const help = spawnSync('gh', ['pr', 'comment', '--help'], { encoding: 'utf8' });
+  const text = `${help.stdout ?? ''}\n${help.stderr ?? ''}`;
+  return text.includes('--attach');
+}
+
+function runGh(args) {
+  const result = spawnSync('gh', args, {
+    encoding: 'utf8',
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `gh ${args.join(' ')} failed (${result.status}): ${result.stderr || result.stdout}`
+    );
+  }
+  return result.stdout;
+}
+
+async function findExistingComment({ owner, repo, token, prNumber }) {
+  const comments = await githubJson(
+    `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`,
+    token
+  );
+  if (!Array.isArray(comments)) return undefined;
+  return comments.find((comment) => typeof comment.body === 'string' && comment.body.includes(MARKER));
+}
+
+async function deleteExistingComment(options) {
+  const existing = await findExistingComment(options);
+  if (!existing) return;
+  await githubJson(
+    `/repos/${options.owner}/${options.repo}/issues/comments/${existing.id}`,
+    options.token,
+    'DELETE'
+  );
+}
+
+async function postWithAttach({ prNumber, body, filenames }) {
+  const bodyFile = path.join(tmpdir(), 'playwright-pr-comment.md');
+  await writeFile(bodyFile, body);
+  const args = ['pr', 'comment', String(prNumber), '--body-file', bodyFile];
+  for (const filename of filenames) {
+    args.push('--attach', path.join(SCREENSHOT_DIR, filename));
+  }
+  runGh(args);
+}
+
+async function uploadScreenshotsToGit({ owner, repo, token, prNumber, runId, filenames }) {
   const tree = [];
   for (const filename of filenames) {
     const bytes = await readFile(path.join(SCREENSHOT_DIR, filename));
@@ -160,21 +218,16 @@ async function uploadScreenshots({ owner, repo, token, prNumber, runId, filename
     });
   }
 
-  return filenames.map((filename) => ({
-    filename,
-    url: `https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${encodeURIComponent(filename)}`,
-  }));
+  return new Map(
+    filenames.map((filename) => [
+      filename,
+      `https://raw.githubusercontent.com/${owner}/${repo}/${commit.sha}/${encodeURIComponent(filename)}`,
+    ])
+  );
 }
 
 async function upsertComment({ owner, repo, token, prNumber, body }) {
-  const comments = await githubJson(
-    `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`,
-    token
-  );
-  const existing = Array.isArray(comments)
-    ? comments.find((comment) => typeof comment.body === 'string' && comment.body.includes(MARKER))
-    : undefined;
-
+  const existing = await findExistingComment({ owner, repo, token, prNumber });
   if (existing) {
     await githubJson(
       `/repos/${owner}/${repo}/issues/comments/${existing.id}`,
@@ -197,6 +250,7 @@ async function main() {
   }
 
   const token = requiredEnv('GITHUB_TOKEN');
+  process.env.GH_TOKEN = process.env.GH_TOKEN ?? token;
   const repository = requiredEnv('GITHUB_REPOSITORY');
   const [owner, repo] = repository.split('/');
   const prNumber = requiredEnv('PR_NUMBER');
@@ -206,26 +260,39 @@ async function main() {
 
   const filenames = await listPngs(SCREENSHOT_DIR);
   const stats = await readStats();
-  let images = [];
+  const canAttach = filenames.length > 0 && ghSupportsAttach();
 
-  if (filenames.length > 0) {
-    try {
-      images = await uploadScreenshots({
-        owner,
-        repo,
-        token,
-        prNumber,
-        runId,
-        filenames,
-      });
-    } catch (error) {
-      console.warn('Could not upload screenshots to git storage:', error.message);
-    }
+  if (canAttach) {
+    const body = buildComment({
+      stats,
+      filenames,
+      runUrl,
+      urlByFilename: new Map(),
+    });
+    await deleteExistingComment({ owner, repo, token, prNumber });
+    await postWithAttach({ prNumber, body, filenames });
+    console.log(`Attached ${filenames.length} Playwright screenshots on PR #${prNumber}.`);
+    return;
   }
 
-  const body = buildComment({ stats, images, runUrl });
+  let urlByFilename = new Map();
+  if (filenames.length > 0) {
+    console.warn('gh --attach is unavailable; falling back to git storage URLs.');
+    urlByFilename = await uploadScreenshotsToGit({
+      owner,
+      repo,
+      token,
+      prNumber,
+      runId,
+      filenames,
+    });
+  }
+
+  const body = buildComment({ stats, filenames, runUrl, urlByFilename });
   await upsertComment({ owner, repo, token, prNumber, body });
-  console.log(`Posted Playwright screenshot comment on PR #${prNumber} (${images.length} images).`);
+  console.log(
+    `Posted Playwright screenshot comment on PR #${prNumber} (${filenames.length} images).`
+  );
 }
 
 main().catch((error) => {
